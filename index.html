@@ -860,10 +860,11 @@
       const container = document.getElementById('viewport-container');
 
       const renderer = new THREE.WebGLRenderer({
-        canvas: canvas,
-        antialias: true,
-        logarithmicDepthBuffer: true,
-        powerPreference: 'high-performance',
+      canvas: canvas,
+      alpha: true,
+      antialias: true,
+      logarithmicDepthBuffer: true,
+      powerPreference: 'high-performance',
       });
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       renderer.setSize(window.innerWidth, window.innerHeight, false);
@@ -24362,6 +24363,420 @@ ${matsXml.join('\n')}
       }
 
       installOBJLoaderHook();
+    })();
+  </script>
+  <!-- ===================================================================== -->
+  <!-- G&J 3D STUDIO v21: 4K STUDIO SCREENSHOT & TRANSPARENT PNG EXPORTER    -->
+  <!-- Supports 4K UHD (3840x2160), Transparent Background, Clean Helpers,   -->
+  <!-- Custom Filename, PNG/WebP/JPG, and Copy-to-Clipboard                  -->
+  <!-- ===================================================================== -->
+  <script id="gj-v21-4k-screenshot">
+    (function () {
+      'use strict';
+
+      function init4KScreenshot() {
+        if (window.__GJ_V21_4K_SHOT_INIT__) return;
+        const core = window.__GJ_CORE__;
+        if (!core) {
+          setTimeout(init4KScreenshot, 200);
+          return;
+        }
+        window.__GJ_V21_4K_SHOT_INIT__ = true;
+
+        const {
+          state, scene, renderer, perspCamera, orthoCamera,
+          getActiveCamera, showToast, setLoading, triggerDownloadBlob
+        } = core;
+
+        // ---------------------------------------------------------------------
+        // 1. สร้างหน้าต่างตั้งค่าถ่ายภาพ 4K Studio Render
+        // ---------------------------------------------------------------------
+        const modal = document.createElement('div');
+        modal.id = 'v21-shot-modal';
+        modal.className = 'hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4';
+        modal.innerHTML = `
+          <div class="w-full max-w-md rounded-xl border border-white/15 bg-[#0e1118]/96 shadow-2xl overflow-hidden text-xs">
+            <div class="px-4 py-3 border-b border-white/10 bg-white/[0.02] flex items-center justify-between">
+              <div>
+                <h3 class="text-sm font-bold text-white">📸 ถ่ายภาพความละเอียดสูง (4K Studio Render)</h3>
+                <div class="text-[10.5px] text-slate-400">รองรับ 4K UHD • ลบพื้นหลังโปร่งใส (.PNG/.WebP) • ซ่อนเส้นกริดอัตโนมัติ</div>
+              </div>
+              <button type="button" id="v21-shot-close" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10">✕</button>
+            </div>
+
+            <div class="p-4 space-y-3">
+              <div class="space-y-1">
+                <label class="block text-slate-300">ชื่อไฟล์ภาพ <span class="text-[10px] text-slate-400">(เว้นว่าง = ตั้งอัตโนมัติ)</span></label>
+                <input id="v21-shot-name" type="text" autocomplete="off" spellcheck="false"
+                  placeholder="เว้นว่างเพื่อตั้งชื่ออัตโนมัติ..."
+                  class="w-full px-2.5 py-1.5 rounded-lg bg-[#080a0e] border border-white/15 focus:border-[#38bdf8] text-xs text-white placeholder-slate-500 outline-none" />
+              </div>
+
+              <div class="grid grid-cols-2 gap-2">
+                <label class="block text-slate-300">ความละเอียด (Resolution)
+                  <select id="v21-shot-res" class="w-full mt-1 px-2 py-1.5 rounded-lg bg-[#080a0e] border border-white/15 text-white outline-none">
+                    <option value="3840x2160" selected>4K UHD (3840 × 2160)</option>
+                    <option value="2560x1440">2K QHD (2560 × 1440)</option>
+                    <option value="1920x1080">Full HD (1920 × 1080)</option>
+                    <option value="2160x2160">Square 4K (2160 × 2160)</option>
+                    <option value="viewport">ขนาดหน้าจอปัจจุบัน</option>
+                  </select>
+                </label>
+
+                <label class="block text-slate-300">รูปแบบไฟล์ (Format)
+                  <select id="v21-shot-fmt" class="w-full mt-1 px-2 py-1.5 rounded-lg bg-[#080a0e] border border-white/15 text-white outline-none">
+                    <option value="png" selected>.PNG (คมชัด + พื้นใส)</option>
+                    <option value="webp">.WebP (เบา + พื้นใส)</option>
+                    <option value="jpg">.JPG (ไฟล์เบา พื้นทึบ)</option>
+                  </select>
+                </label>
+              </div>
+
+              <div class="space-y-1">
+                <div class="text-slate-300">พื้นหลัง (Background)</div>
+                <div class="grid grid-cols-2 gap-1.5">
+                  <button type="button" data-sbg="transparent" class="v21-bg-btn px-2.5 py-2 rounded-lg border border-[#38bdf8] bg-[#0ea5e9]/20 text-white font-semibold text-left transition">
+                    <div>🏁 ลบพื้นหลัง (โปร่งใส)</div>
+                    <div class="text-[9.5px] text-[#7dd3fc] font-normal">เหมาะแปะ SCADA / สไลด์</div>
+                  </button>
+                  <button type="button" data-sbg="current" class="v21-bg-btn px-2.5 py-2 rounded-lg border border-white/10 bg-[#141821] text-slate-300 hover:text-white text-left transition">
+                    <div>🖥️ ตามฉากปัจจุบัน</div>
+                    <div class="text-[9.5px] text-slate-400 font-normal">เก็บสีพื้นหลังเดิม</div>
+                  </button>
+                  <button type="button" data-sbg="#ffffff" class="v21-bg-btn px-2.5 py-1.5 rounded-lg border border-white/10 bg-[#141821] text-slate-300 hover:text-white text-left transition">
+                    ⬜ พื้นขาว (Studio White)
+                  </button>
+                  <button type="button" data-sbg="#0d1117" class="v21-bg-btn px-2.5 py-1.5 rounded-lg border border-white/10 bg-[#141821] text-slate-300 hover:text-white text-left transition">
+                    ⬛ พื้นดำด้าน (#0D1117)
+                  </button>
+                </div>
+              </div>
+
+              <div class="p-2.5 rounded-lg bg-white/[0.03] border border-white/10 space-y-1.5">
+                <label class="flex items-center gap-2 text-slate-200 cursor-pointer">
+                  <input id="v21-shot-clean" type="checkbox" checked class="accent-[#0ea5e9]" />
+                  <span>ซ่อนเส้นตารางพื้น, แกน XYZ, กิซโม และกรอบเลือกสีฟ้า</span>
+                </label>
+                <label class="flex items-center gap-2 text-slate-300 cursor-pointer">
+                  <input id="v21-shot-hide-pins" type="checkbox" class="accent-[#0ea5e9]" />
+                  <span>ซ่อนหมุดตรวจงาน 3D (Vendor Markups) ชั่วคราว</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="px-4 py-3 border-t border-white/10 bg-black/30 flex items-center justify-between gap-2">
+              <button type="button" id="v21-shot-copy" title="ถ่ายภาพแล้วคัดลอกลงคลิปบอร์ด (Ctrl+V วางใน PowerPoint/LINE ได้เลย)"
+                class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-slate-200 font-medium transition">
+                📋 คัดลอกภาพ
+              </button>
+              <div class="flex items-center gap-2">
+                <button type="button" id="v21-shot-cancel" class="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300">ยกเลิก</button>
+                <button type="button" id="v21-shot-go" class="px-4 py-1.5 rounded-lg bg-[#96c93d] hover:bg-[#84b830] text-black font-semibold transition">
+                  📸 ดาวน์โหลดภาพ
+                </button>
+              </div>
+            </div>
+          </div>
+        `;
+        document.body.appendChild(modal);
+
+        let selectedBg = 'transparent';
+
+        function updateBgButtons() {
+          modal.querySelectorAll('.v21-bg-btn').forEach((btn) => {
+            const active = btn.dataset.sbg === selectedBg;
+            btn.classList.toggle('border-[#38bdf8]', active);
+            btn.classList.toggle('bg-[#0ea5e9]/20', active);
+            btn.classList.toggle('text-white', active);
+            btn.classList.toggle('font-semibold', active);
+            btn.classList.toggle('border-white/10', !active);
+            btn.classList.toggle('bg-[#141821]', !active);
+            btn.classList.toggle('text-slate-300', !active);
+          });
+          const fmtEl = document.getElementById('v21-shot-fmt');
+          if (selectedBg === 'transparent' && fmtEl && fmtEl.value === 'jpg') {
+            fmtEl.value = 'png';
+          }
+        }
+
+        modal.querySelectorAll('.v21-bg-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            selectedBg = btn.dataset.sbg;
+            updateBgButtons();
+          });
+        });
+
+        document.getElementById('v21-shot-fmt').addEventListener('change', (e) => {
+          if (e.target.value === 'jpg' && selectedBg === 'transparent') {
+            selectedBg = 'current';
+            updateBgButtons();
+            showToast('ไฟล์ .JPG ไม่รองรับพื้นหลังโปร่งใส — สลับเป็นสีพื้นหลังฉากปัจจุบันให้แล้ว', 'info');
+          }
+        });
+
+        function sanitizeBaseName(raw) {
+          return (raw || '')
+            .trim()
+            .replace(/\.(png|jpg|jpeg|webp)$/i, '')
+            .replace(/[<>:"\/\\|?*\x00-\x1f]/g, '_')
+            .replace(/\s+/g, '_')
+            .replace(/_+/g, '_')
+            .replace(/^[_.-]+|[_.-]+$/g, '');
+        }
+
+        function buildDefaultShotName(resTag) {
+          const base = sanitizeBaseName(
+            (state.currentFileName || 'GJ_3D')
+              .replace(/^Demo:\s*/i, '')
+              .replace(/\s*\([^)]*\)\s*/g, '')
+              .replace(/\.[^.]+$/, '')
+          ) || 'GJ_3D';
+          const now = new Date();
+          const pad = (n) => String(n).padStart(2, '0');
+          const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}`;
+          return `${base}_${resTag}_${stamp}`;
+        }
+
+        function openShotModal() {
+          const resVal = document.getElementById('v21-shot-res').value;
+          const tag = resVal === '3840x2160' ? '4K' : (resVal === '2560x1440' ? '2K' : (resVal === '1920x1080' ? 'FHD' : 'Shot'));
+          document.getElementById('v21-shot-name').placeholder = `อัตโนมัติ: ${buildDefaultShotName(tag)}`;
+          modal.classList.remove('hidden');
+        }
+
+        document.getElementById('v21-shot-close').addEventListener('click', () => modal.classList.add('hidden'));
+        document.getElementById('v21-shot-cancel').addEventListener('click', () => modal.classList.add('hidden'));
+        modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.add('hidden'); });
+
+        // ---------------------------------------------------------------------
+        // 2. CORE 4K RENDER ENGINE (รองรับทั้ง Main Canvas + RenderTarget Alpha)
+        // ---------------------------------------------------------------------
+        function renderHighResCanvas(targetW, targetH, bgMode, cleanHelpers, hideMarkups) {
+          const cam = getActiveCamera();
+          const prevW = renderer.domElement.clientWidth || window.innerWidth;
+          const prevH = renderer.domElement.clientHeight || window.innerHeight;
+          const prevPR = renderer.getPixelRatio();
+          const prevBg = scene.background;
+          const prevClearColor = new THREE.Color();
+          renderer.getClearColor(prevClearColor);
+          const prevClearAlpha = renderer.getClearAlpha();
+
+          const isPersp = !!cam.isPerspectiveCamera;
+          const prevAspect = isPersp ? cam.aspect : null;
+          const prevOrtho = !isPersp ? { left: cam.left, right: cam.right, top: cam.top, bottom: cam.bottom } : null;
+
+          const hiddenObjs = [];
+          const hideTemp = (obj) => {
+            if (obj && obj.visible) {
+              obj.visible = false;
+              hiddenObjs.push(obj);
+            }
+          };
+
+          if (cleanHelpers) {
+            scene.children.forEach((ch) => {
+              if (
+                ch.type === 'GridHelper' ||
+                ch.type === 'AxesHelper' ||
+                ch.type === 'BoxHelper' ||
+                ch.name === '__MultiSelectGizmo__' ||
+                ch.name === '__StudioGizmo__' ||
+                ch.name === '__MultiSelectVisuals__' ||
+                ch.name === '__SelectionOverlay__' ||
+                ch.name === '__StudioCutBox__' ||
+                ch.name === '__StudioMeasure__' ||
+                ch.name === '__BuilderGhost__' ||
+                ch.name === '__SketchPreview__' ||
+                ch.name === '__ArrayPreview__'
+              ) {
+                hideTemp(ch);
+              }
+            });
+          }
+          if (hideMarkups) {
+            state.allMeshes.forEach((m) => {
+              if (m.userData && m.userData.__isVendorMarkup) hideTemp(m);
+            });
+          }
+
+          const targetAspect = targetW / targetH;
+          if (isPersp) {
+            cam.aspect = targetAspect;
+            cam.updateProjectionMatrix();
+          } else {
+            const halfH = (prevOrtho.top - prevOrtho.bottom) / 2;
+            cam.left = -halfH * targetAspect;
+            cam.right = halfH * targetAspect;
+            cam.updateProjectionMatrix();
+          }
+
+          const wantTransparent = (bgMode === 'transparent');
+          if (wantTransparent) {
+            scene.background = null;
+            renderer.setClearColor(0x000000, 0);
+          } else if (bgMode !== 'current') {
+            scene.background = new THREE.Color(bgMode);
+            renderer.setClearColor(new THREE.Color(bgMode), 1);
+          }
+
+          let outCanvas = null;
+
+          try {
+            const ctxAttrs = renderer.getContextAttributes ? renderer.getContextAttributes() : null;
+            const canvasHasAlpha = !!(ctxAttrs && ctxAttrs.alpha);
+
+            if (wantTransparent && !canvasHasAlpha) {
+              const rt = new THREE.WebGLRenderTarget(targetW, targetH, {
+                minFilter: THREE.LinearFilter,
+                magFilter: THREE.LinearFilter,
+                format: THREE.RGBAFormat,
+                type: THREE.UnsignedByteType,
+                encoding: THREE.sRGBEncoding
+              });
+              const prevTarget = renderer.getRenderTarget();
+              renderer.setRenderTarget(rt);
+              renderer.clear(true, true, true);
+              renderer.render(scene, cam);
+
+              const pixels = new Uint8Array(targetW * targetH * 4);
+              renderer.readRenderTargetPixels(rt, 0, 0, targetW, targetH, pixels);
+              renderer.setRenderTarget(prevTarget);
+              rt.dispose();
+
+              outCanvas = document.createElement('canvas');
+              outCanvas.width = targetW;
+              outCanvas.height = targetH;
+              const ctx2d = outCanvas.getContext('2d');
+              const imgData = ctx2d.createImageData(targetW, targetH);
+
+              const rowBytes = targetW * 4;
+              for (let y = 0; y < targetH; y++) {
+                const srcOff = (targetH - 1 - y) * rowBytes;
+                const dstOff = y * rowBytes;
+                imgData.data.set(pixels.subarray(srcOff, srcOff + rowBytes), dstOff);
+              }
+              ctx2d.putImageData(imgData, 0, 0);
+            } else {
+              renderer.setPixelRatio(1);
+              renderer.setSize(targetW, targetH, false);
+              renderer.clear(true, true, true);
+              renderer.render(scene, cam);
+
+              outCanvas = document.createElement('canvas');
+              outCanvas.width = targetW;
+              outCanvas.height = targetH;
+              outCanvas.getContext('2d').drawImage(renderer.domElement, 0, 0, targetW, targetH);
+            }
+          } finally {
+            scene.background = prevBg;
+            renderer.setClearColor(prevClearColor, prevClearAlpha);
+            hiddenObjs.forEach((o) => { o.visible = true; });
+
+            if (isPersp) {
+              cam.aspect = prevAspect;
+              cam.updateProjectionMatrix();
+            } else {
+              cam.left = prevOrtho.left;
+              cam.right = prevOrtho.right;
+              cam.top = prevOrtho.top;
+              cam.bottom = prevOrtho.bottom;
+              cam.updateProjectionMatrix();
+            }
+
+            renderer.setPixelRatio(prevPR);
+            renderer.setSize(prevW, prevH, false);
+            renderer.render(scene, cam);
+          }
+
+          return outCanvas;
+        }
+
+        function executeScreenshot(copyToClipboard = false) {
+          const resVal = document.getElementById('v21-shot-res').value;
+          const fmt = copyToClipboard ? 'png' : document.getElementById('v21-shot-fmt').value;
+          const clean = !!document.getElementById('v21-shot-clean').checked;
+          const hidePins = !!document.getElementById('v21-shot-hide-pins').checked;
+          const customName = sanitizeBaseName(document.getElementById('v21-shot-name').value);
+
+          let w, h, resTag;
+          if (resVal === 'viewport') {
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            w = Math.round((renderer.domElement.clientWidth || window.innerWidth) * dpr);
+            h = Math.round((renderer.domElement.clientHeight || window.innerHeight) * dpr);
+            resTag = `${w}x${h}`;
+          } else {
+            const parts = resVal.split('x').map((n) => parseInt(n, 10));
+            w = parts[0]; h = parts[1];
+            resTag = w === 3840 ? '4K' : (w === 2560 ? '2K' : (w === 1920 ? 'FHD' : `${w}x${h}`));
+          }
+
+          modal.classList.add('hidden');
+          setLoading(true, `กำลังเรนเดอร์ภาพ ${resTag} (${w}×${h})...`, selectedBg === 'transparent' ? 'ลบพื้นหลังโปร่งใส' : 'Studio Render', 55);
+
+          setTimeout(() => {
+            try {
+              const outCanvas = renderHighResCanvas(w, h, selectedBg, clean, hidePins);
+              const mime = fmt === 'jpg' ? 'image/jpeg' : (fmt === 'webp' ? 'image/webp' : 'image/png');
+              const quality = fmt === 'png' ? undefined : 0.94;
+              const finalName = `${customName || buildDefaultShotName(resTag)}.${fmt}`;
+
+              outCanvas.toBlob(async (blob) => {
+                try {
+                  if (!blob) throw new Error('ไม่สามารถสร้างไฟล์ภาพได้');
+                  if (copyToClipboard) {
+                    if (navigator.clipboard && window.ClipboardItem) {
+                      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+                      showToast(`📋 คัดลอกภาพ ${resTag} (${w}×${h}) ลงคลิปบอร์ดแล้ว — กด Ctrl+V วางได้เลย`, 'success');
+                    } else {
+                      triggerDownloadBlob(blob, finalName);
+                      showToast('เบราว์เซอร์ไม่รองรับคัดลอกภาพ — ดาวน์โหลดไฟล์ให้แทนแล้ว', 'info');
+                    }
+                  } else {
+                    triggerDownloadBlob(blob, finalName);
+                    showToast(`📸 บันทึกภาพ "${finalName}" (${w}×${h}) สำเร็จ!`, 'success');
+                  }
+                } catch (err) {
+                  console.error(err);
+                  showToast('บันทึก/คัดลอกภาพไม่สำเร็จ: ' + err.message, 'error');
+                } finally {
+                  setLoading(false);
+                }
+              }, mime, quality);
+            } catch (err) {
+              console.error(err);
+              setLoading(false);
+              showToast('เรนเดอร์ภาพ 4K ล้มเหลว: ' + err.message, 'error');
+            }
+          }, 60);
+        }
+
+        document.getElementById('v21-shot-go').addEventListener('click', () => executeScreenshot(false));
+        document.getElementById('v21-shot-copy').addEventListener('click', () => executeScreenshot(true));
+
+        // ---------------------------------------------------------------------
+        // 3. เชื่อมต่อกับปุ่มถ่ายภาพเดิมทั้งหมด (ไฟล์ / เครื่องมือ / Ctrl+K)
+        // ---------------------------------------------------------------------
+        const oldShotBtn = document.getElementById('st-hdr-shot');
+        if (oldShotBtn) {
+          oldShotBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            openShotModal();
+          }, true);
+        }
+
+        const mnActShot = document.getElementById('mn-act-shot');
+        if (mnActShot) {
+          const sp = mnActShot.querySelector('span:first-child');
+          if (sp) sp.textContent = '📸 ถ่ายภาพ 4K / ลบพื้นหลัง (.PNG)';
+        }
+      }
+
+      if (document.readyState === 'complete') {
+        setTimeout(init4KScreenshot, 1700);
+      } else {
+        window.addEventListener('load', () => setTimeout(init4KScreenshot, 1740));
+      }
     })();
   </script>
 </body>
