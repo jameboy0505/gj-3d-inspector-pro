@@ -23249,5 +23249,542 @@ ${matsXml.join('\n')}
       }
     })();
   </script>
+  <!-- ===================================================================== -->
+  <!-- G&J 3D STUDIO v17: OBJ + MTL COLOR, TEXTURE & FOLDER DROP FIX         -->
+  <!-- 1. Apply .MTL (+ Texture Images) anytime via Button or Drag & Drop    -->
+  <!-- 2. Recursive Folder Drag & Drop (.obj + .mtl + textures/ subfolder)   -->
+  <!-- 3. Accurate sRGB->Linear Kd colors, map_Kd URL-decode, opacity & bump -->
+  <!-- 4. Auto-detect Vertex Colors (v x y z r g b) on .OBJ meshes           -->
+  <!-- 5. Auto-prompt helper pill when an .OBJ is opened without its .MTL    -->
+  <!-- ===================================================================== -->
+  <style id="gj-v17-obj-mtl-css">
+    #v17-mtl-banner {
+      position: fixed;
+      top: 98px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 24;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px 6px 12px;
+      border-radius: 10px;
+      background: rgba(14, 18, 28, 0.94);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(245, 158, 11, 0.55);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
+      font-size: 11px;
+      color: #e2e8f0;
+      max-width: 94vw;
+      white-space: nowrap;
+    }
+    #v17-mtl-banner.hidden {
+      display: none !important;
+    }
+  </style>
+
+  <script id="gj-v17-obj-mtl-color-fix">
+    (function () {
+      'use strict';
+
+      let pendingMtlBundle = null;
+      let lastParsedMtlDefs = null;
+      let v17Api = null;
+
+      const IMG_EXT_RE = /\.(png|jpe?g|webp|bmp|gif)$/i;
+
+      async function collectFilesFromDataTransfer(dataTransfer) {
+        if (!dataTransfer) return [];
+        const items = dataTransfer.items ? Array.from(dataTransfer.items) : [];
+        const hasEntries = items.some((it) => typeof it.webkitGetAsEntry === 'function');
+        if (!hasEntries) {
+          return Array.from(dataTransfer.files || []);
+        }
+
+        const out = [];
+        const readEntry = (entry) => new Promise((resolve) => {
+          if (!entry) return resolve();
+          if (entry.isFile) {
+            entry.file((f) => {
+              if (f) out.push(f);
+              resolve();
+            }, () => resolve());
+          } else if (entry.isDirectory) {
+            const reader = entry.createReader();
+            const readBatch = () => {
+              reader.readEntries(async (entries) => {
+                if (!entries || entries.length === 0) return resolve();
+                for (const child of entries) await readEntry(child);
+                readBatch();
+              }, () => resolve());
+            };
+            readBatch();
+          } else {
+            resolve();
+          }
+        });
+
+        for (const it of items) {
+          if (it.kind !== 'file') continue;
+          const entry = it.webkitGetAsEntry ? it.webkitGetAsEntry() : null;
+          if (entry) await readEntry(entry);
+          else {
+            const f = it.getAsFile && it.getAsFile();
+            if (f) out.push(f);
+          }
+        }
+        return out;
+      }
+
+      // ดักจับ Drag & Drop ก่อน v2 (L5249) เพื่อให้ลาก .MTL / รูปภาพ / โฟลเดอร์ .OBJ+.MTL วางได้ทันที
+      window.addEventListener('drop', (e) => {
+        if (!v17Api) return;
+        const dt = e.dataTransfer;
+        if (!dt) return;
+
+        const items = dt.items ? Array.from(dt.items) : [];
+        const hasDir = items.some((it) => {
+          try {
+            const en = it.webkitGetAsEntry && it.webkitGetAsEntry();
+            return !!(en && en.isDirectory);
+          } catch (_) { return false; }
+        });
+
+        const rawFiles = Array.from(dt.files || []);
+        const hasMtl = rawFiles.some((f) => /\.mtl$/i.test(f.name));
+        const hasObj = rawFiles.some((f) => /\.obj$/i.test(f.name));
+        const hasOther3D = rawFiles.some((f) => /\.(glb|gltf|fbx|dae|stl|ply|3ds|3mf|svg|dxf|skp)$/i.test(f.name));
+        const onlyImgForPendingMtl = !hasObj && !hasOther3D && !hasMtl && lastParsedMtlDefs && rawFiles.length > 0 && rawFiles.every((f) => IMG_EXT_RE.test(f.name));
+
+        if (!hasDir && !hasMtl && !onlyImgForPendingMtl) return;
+
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        document.getElementById('drop-overlay')?.classList.add('hidden');
+
+        collectFilesFromDataTransfer(dt).then((allFiles) => {
+          if (!allFiles || allFiles.length === 0) return;
+          v17Api.handleSmartDroppedFiles(allFiles);
+        });
+      }, true);
+
+      function extractMtlMapFileName(rawArgs) {
+        if (!rawArgs) return '';
+        let s = rawArgs.trim();
+        const optPattern = /^(?:-(?:bm|blendu|blendv|boost|cc|clamp|imfchan|texres)\s+\S+\s+|-(?:mm)\s+\S+\s+\S+\s+|-(?:o|s|t)\s+\S+(?:\s+\S+)?(?:\s+\S+)?\s+)+/i;
+        s = s.replace(optPattern, '').trim();
+        s = s.replace(/^["']|["']$/g, '').trim();
+        try { s = decodeURIComponent(s); } catch (_) {}
+        return s.split(/[\\/]/).pop().trim();
+      }
+
+      function parseMTLText(mtlText) {
+        const defs = new Map();
+        const lines = (mtlText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+        let cur = null;
+
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i].trim();
+          if (!line || line.startsWith('#')) continue;
+          const spIdx = line.search(/\s/);
+          if (spIdx === -1) continue;
+          const key = line.slice(0, spIdx).toLowerCase();
+          const val = line.slice(spIdx + 1).trim();
+
+          if (key === 'newmtl') {
+            const name = val.trim();
+            if (!name) continue;
+            cur = {
+              name,
+              kd: null,
+              ka: null,
+              ke: null,
+              ks: null,
+              ns: null,
+              d: null,
+              tr: null,
+              mapKd: '',
+              mapBump: '',
+              mapD: ''
+            };
+            defs.set(name, cur);
+          } else if (cur) {
+            if (key === 'kd' || key === 'ka' || key === 'ke' || key === 'ks') {
+              const parts = val.split(/\s+/).map(parseFloat).filter((n) => Number.isFinite(n));
+              if (parts.length >= 3) cur[key] = [parts[0], parts[1], parts[2]];
+            } else if (key === 'ns') {
+              const n = parseFloat(val);
+              if (Number.isFinite(n)) cur.ns = n;
+            } else if (key === 'd') {
+              const n = parseFloat(val);
+              if (Number.isFinite(n)) cur.d = n;
+            } else if (key === 'tr') {
+              const n = parseFloat(val);
+              if (Number.isFinite(n)) cur.tr = n;
+            } else if (key === 'map_kd') {
+              cur.mapKd = extractMtlMapFileName(val);
+            } else if (key === 'map_bump' || key === 'bump') {
+              cur.mapBump = extractMtlMapFileName(val);
+            } else if (key === 'map_d') {
+              cur.mapD = extractMtlMapFileName(val);
+            }
+          }
+        }
+        return defs;
+      }
+
+      function normalizeMatKey(name) {
+        return (name || '').trim().toLowerCase().replace(/\s+/g, '_');
+      }
+
+      function initObjMtlColorFix() {
+        if (window.__GJ_V17_OBJ_MTL_INIT__) return;
+        const core = window.__GJ_CORE__;
+        if (!core) {
+          setTimeout(initObjMtlColorFix, 200);
+          return;
+        }
+        window.__GJ_V17_OBJ_MTL_INIT__ = true;
+
+        const { state, scene, renderer, showToast, applyStatesAndRefreshUI } = core;
+
+        const mtlPickInput = document.createElement('input');
+        mtlPickInput.id = 'v17-mtl-pick-input';
+        mtlPickInput.type = 'file';
+        mtlPickInput.accept = '.mtl,image/png,image/jpeg,image/webp,image/bmp';
+        mtlPickInput.multiple = true;
+        mtlPickInput.className = 'hidden';
+        document.body.appendChild(mtlPickInput);
+
+        const banner = document.createElement('div');
+        banner.id = 'v17-mtl-banner';
+        banner.className = 'hidden';
+        banner.innerHTML = `
+          <span class="text-amber-300 font-semibold">🎨 โมเดล .OBJ ยังไม่มีไฟล์สี (.MTL)</span>
+          <span class="hidden md:inline text-slate-400">— เลือกไฟล์ .mtl (+ รูปภาพ) หรือลากมาวางบนฉาก</span>
+          <button type="button" id="v17-mtl-banner-pick" class="px-2.5 py-1 rounded-md bg-[#0ea5e9] hover:bg-[#38bdf8] text-white font-semibold text-[10.5px] transition">
+            📂 เลือกไฟล์ .MTL / รูปภาพ
+          </button>
+          <button type="button" id="v17-mtl-banner-close" class="px-1.5 py-0.5 rounded text-slate-400 hover:text-white hover:bg-white/10" title="ซ่อนข้อความนี้">✕</button>
+        `;
+        document.body.appendChild(banner);
+
+        document.getElementById('v17-mtl-banner-pick').addEventListener('click', () => mtlPickInput.click());
+        document.getElementById('v17-mtl-banner-close').addEventListener('click', () => banner.classList.add('hidden'));
+
+        const fileMenu = document.getElementById('mn-file-menu');
+        if (fileMenu && !document.getElementById('mn-file-attach-mtl')) {
+          const btnMtl = document.createElement('button');
+          btnMtl.id = 'mn-file-attach-mtl';
+          btnMtl.className = 'w-full text-left px-2.5 py-1.5 rounded hover:bg-white/10 text-amber-300 flex items-center justify-between gap-2';
+          btnMtl.innerHTML = '<span>🎨 แนบไฟล์สี .MTL (+ Texture) ให้ .OBJ</span><span class="font-mono text-[9.5px] text-slate-400">MTL</span>';
+          btnMtl.addEventListener('click', () => mtlPickInput.click());
+          const openBtn = document.getElementById('mn-act-open');
+          if (openBtn && openBtn.nextSibling) {
+            openBtn.parentNode.insertBefore(btnMtl, openBtn.nextSibling.nextSibling || null);
+          } else {
+            fileMenu.appendChild(btnMtl);
+          }
+        }
+
+        function buildTextureMapFromFiles(texFiles) {
+          const texLookup = new Map();
+          const loader = new THREE.TextureLoader();
+          (texFiles || []).forEach((f) => {
+            const url = URL.createObjectURL(f);
+            const tex = loader.load(url, () => {
+              if (renderer.shadowMap.enabled) renderer.shadowMap.needsUpdate = true;
+            });
+            tex.encoding = THREE.sRGBEncoding;
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            const exact = f.name.toLowerCase();
+            texLookup.set(exact, tex);
+            try { texLookup.set(decodeURIComponent(exact), tex); } catch (_) {}
+            texLookup.set(exact.replace(/\s+/g, '_'), tex);
+          });
+          return texLookup;
+        }
+
+        function findTexInLookup(texLookup, mapName) {
+          if (!mapName || !texLookup || texLookup.size === 0) return null;
+          const lower = mapName.toLowerCase();
+          return texLookup.get(lower) || texLookup.get(lower.replace(/\s+/g, '_')) || null;
+        }
+
+        function findMtlDefForName(defs, matName) {
+          if (!defs || !matName) return null;
+          if (defs.has(matName)) return defs.get(matName);
+          const norm = normalizeMatKey(matName);
+          for (const [k, v] of defs.entries()) {
+            if (normalizeMatKey(k) === norm) return v;
+          }
+          return null;
+        }
+
+        async function applyMtlFilesToCurrentScene(mtlFile, texFiles, silentIfNoMatch = false) {
+          let defs = lastParsedMtlDefs;
+          if (mtlFile) {
+            const txt = await mtlFile.text();
+            defs = parseMTLText(txt);
+            lastParsedMtlDefs = defs;
+          }
+          if (!defs || defs.size === 0) {
+            if (!silentIfNoMatch) showToast('ไม่พบข้อมูลสี (newmtl) ภายในไฟล์ .MTL นี้', 'warning');
+            return 0;
+          }
+
+          const texLookup = buildTextureMapFromFiles(texFiles);
+          const allSceneMeshes = [];
+          const seenMeshes = new Set();
+          state.allMeshes.forEach((m) => {
+            if (m && m.isMesh && !seenMeshes.has(m.uuid)) {
+              seenMeshes.add(m.uuid);
+              allSceneMeshes.push(m);
+            }
+          });
+          scene.children.forEach((ch) => {
+            if (ch.name && (ch.name.startsWith('Added_') || ch.name.startsWith('Import_'))) {
+              ch.traverse((o) => {
+                if (o.isMesh && !seenMeshes.has(o.uuid)) {
+                  seenMeshes.add(o.uuid);
+                  allSceneMeshes.push(o);
+                }
+              });
+            }
+          });
+
+          let matchedMeshes = 0;
+          let appliedTexCount = 0;
+          const missingTextures = new Set();
+          const updatedMatSet = new Set();
+
+          const applyToSingleMat = (mat) => {
+            if (!mat) return false;
+            const def = findMtlDefForName(defs, mat.name);
+            if (!def) return false;
+            if (updatedMatSet.has(mat)) return true;
+            updatedMatSet.add(mat);
+
+            let hasDiffuseMap = false;
+            if (def.mapKd) {
+              const t = findTexInLookup(texLookup, def.mapKd);
+              if (t) {
+                mat.map = t;
+                mat.userData.__origMap = t;
+                hasDiffuseMap = true;
+                appliedTexCount++;
+              } else {
+                missingTextures.add(def.mapKd);
+              }
+            }
+            if (def.mapBump) {
+              const tb = findTexInLookup(texLookup, def.mapBump);
+              if (tb) {
+                tb.encoding = THREE.LinearEncoding;
+                mat.bumpMap = tb;
+                mat.bumpScale = 0.05;
+              }
+            }
+
+            if (mat.color) {
+              const rgb = def.kd || def.ka;
+              if (hasDiffuseMap && (!rgb || (rgb[0] < 0.02 && rgb[1] < 0.02 && rgb[2] < 0.02))) {
+                mat.color.setHex(0xffffff);
+              } else if (rgb) {
+                const r = Math.min(1, Math.max(0, rgb[0]));
+                const g = Math.min(1, Math.max(0, rgb[1]));
+                const b = Math.min(1, Math.max(0, rgb[2]));
+                mat.color.setRGB(r, g, b);
+                if (typeof mat.color.convertSRGBToLinear === 'function') {
+                  mat.color.convertSRGBToLinear();
+                }
+              }
+            }
+
+            if (def.ke && mat.emissive) {
+              mat.emissive.setRGB(def.ke[0], def.ke[1], def.ke[2]);
+              if (typeof mat.emissive.convertSRGBToLinear === 'function') mat.emissive.convertSRGBToLinear();
+            }
+
+            if (typeof mat.roughness === 'number' && def.ns !== null) {
+              mat.roughness = Math.min(0.95, Math.max(0.12, 1 - Math.sqrt(Math.min(1000, Math.max(0, def.ns)) / 1000)));
+            }
+
+            let opa = 1.0;
+            if (def.d !== null) opa = Math.min(1, Math.max(0.05, def.d));
+            else if (def.tr !== null && def.tr > 0.001 && def.tr < 0.999) opa = Math.min(1, Math.max(0.05, 1 - def.tr));
+            mat.opacity = opa;
+            mat.transparent = opa < 0.99;
+            mat.side = THREE.DoubleSide;
+            mat.needsUpdate = true;
+
+            if (mat.name && state.materialMap.has(mat.name) && mat.color) {
+              const c = mat.color.clone();
+              if (typeof c.convertLinearToSRGB === 'function') c.convertLinearToSRGB();
+              state.materialMap.get(mat.name).colorHex = '#' + c.getHexString();
+            }
+            return true;
+          };
+
+          allSceneMeshes.forEach((mesh) => {
+            const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            let hit = false;
+            mats.forEach((m) => { if (applyToSingleMat(m)) hit = true; });
+            if (hit) matchedMeshes++;
+          });
+
+          if (matchedMeshes > 0) {
+            banner.classList.add('hidden');
+            state.glbMappingValid = false;
+            applyStatesAndRefreshUI();
+            if (renderer.shadowMap.enabled) renderer.shadowMap.needsUpdate = true;
+
+            if (missingTextures.size > 0 && appliedTexCount === 0) {
+              showToast(`🎨 ลงสี .MTL แล้ว (${matchedMeshes} ชิ้น) • ยังขาดรูป Texture ${missingTextures.size} ไฟล์ (ลากโฟลเดอร์รูปมาวางเพิ่มได้)`, 'success');
+            } else {
+              const texMsg = appliedTexCount > 0 ? ` + รูป Texture ${appliedTexCount} ลาย` : '';
+              showToast(`🎨 ลงสีจากไฟล์ .MTL สำเร็จ (${matchedMeshes} ชิ้น${texMsg})`, 'success');
+            }
+          } else if (!silentIfNoMatch) {
+            showToast('ชื่อ Material ในไฟล์ .MTL ไม่ตรงกับโมเดล .OBJ ปัจจุบัน', 'warning');
+          }
+          return matchedMeshes;
+        }
+
+        function enableVertexColorsIfPresent() {
+          let vcCount = 0;
+          state.allMeshes.forEach((m) => {
+            if (!m.geometry || !m.geometry.attributes || !m.geometry.attributes.color) return;
+            const mats = Array.isArray(m.material) ? m.material : [m.material];
+            mats.forEach((mt) => {
+              if (mt && !mt.vertexColors) {
+                mt.vertexColors = true;
+                if (mt.color) mt.color.setHex(0xffffff);
+                mt.needsUpdate = true;
+                vcCount++;
+              }
+            });
+          });
+          return vcCount;
+        }
+
+        function isCurrentObjColorless() {
+          if (!/\.obj\b/i.test(state.currentFileName || '')) return false;
+          if (state.allMeshes.length === 0) return false;
+          let whiteNoMap = 0;
+          for (let i = 0; i < state.allMeshes.length; i++) {
+            const m = state.allMeshes[i];
+            if (m.geometry && m.geometry.attributes && m.geometry.attributes.color) return false;
+            const mat = Array.isArray(m.material) ? m.material[0] : m.material;
+            if (!mat) { whiteNoMap++; continue; }
+            if (mat.map) return false;
+            if (mat.color) {
+              const hex = mat.color.getHex();
+              if (hex === 0xffffff || hex === 0xfefefe || hex === 0xcbd5e1) whiteNoMap++;
+            }
+          }
+          return (whiteNoMap / state.allMeshes.length) > 0.85;
+        }
+
+        ['file-input', 'bld-add-model-input', 'mf-add-overlay-input'].forEach((id) => {
+          const inp = document.getElementById(id);
+          if (!inp) return;
+          inp.addEventListener('change', (e) => {
+            const list = Array.from(e.target.files || []);
+            const mtlF = list.find((f) => /\.mtl$/i.test(f.name));
+            const objF = list.find((f) => /\.obj$/i.test(f.name));
+            const imgs = list.filter((f) => IMG_EXT_RE.test(f.name));
+            if (mtlF && objF) {
+              pendingMtlBundle = { mtlFile: mtlF, texFiles: imgs, expiresAt: performance.now() + 20000 };
+            } else if (mtlF && !objF && list.every((f) => /\.mtl$/i.test(f.name) || IMG_EXT_RE.test(f.name))) {
+              e.stopImmediatePropagation();
+              inp.value = '';
+              applyMtlFilesToCurrentScene(mtlF, imgs, false);
+            }
+          }, true);
+        });
+
+        mtlPickInput.addEventListener('change', (e) => {
+          const list = Array.from(e.target.files || []);
+          mtlPickInput.value = '';
+          if (list.length === 0) return;
+          const mtlF = list.find((f) => /\.mtl$/i.test(f.name));
+          const imgs = list.filter((f) => IMG_EXT_RE.test(f.name));
+          if (mtlF || (imgs.length > 0 && lastParsedMtlDefs)) {
+            applyMtlFilesToCurrentScene(mtlF, imgs, false);
+          } else {
+            showToast('กรุณาเลือกไฟล์นามสกุล .MTL (พร้อมไฟล์รูปภาพ Texture ถ้ามี)', 'warning');
+          }
+        });
+
+        v17Api = {
+          handleSmartDroppedFiles(allFiles) {
+            const mtlF = allFiles.find((f) => /\.mtl$/i.test(f.name));
+            const objF = allFiles.find((f) => /\.obj$/i.test(f.name));
+            const other3D = allFiles.find((f) => /\.(glb|gltf|fbx|dae|stl|ply|3ds|3mf|svg|dxf|skp)$/i.test(f.name));
+            const imgs = allFiles.filter((f) => IMG_EXT_RE.test(f.name));
+
+            if (!objF && !other3D) {
+              if (mtlF || (imgs.length > 0 && lastParsedMtlDefs)) {
+                applyMtlFilesToCurrentScene(mtlF, imgs, false);
+              } else {
+                showToast('ไม่พบไฟล์ .OBJ หรือ .MTL ในรายการที่ลากมาวาง', 'warning');
+              }
+              return;
+            }
+
+            if (objF && mtlF) {
+              pendingMtlBundle = { mtlFile: mtlF, texFiles: imgs, expiresAt: performance.now() + 25000 };
+            }
+            const fileInput = document.getElementById('file-input');
+            if (fileInput) {
+              const dt = new DataTransfer();
+              allFiles.forEach((f) => dt.items.add(f));
+              fileInput.files = dt.files;
+              fileInput.dispatchEvent(new Event('change'));
+            }
+          }
+        };
+
+        let lastRoot = state.modelRoot;
+        let lastMeshLen = state.allMeshes.length;
+        (function watchObjMount() {
+          requestAnimationFrame(watchObjMount);
+          if (state.modelRoot !== lastRoot || state.allMeshes.length !== lastMeshLen) {
+            const rootChanged = state.modelRoot !== lastRoot;
+            lastRoot = state.modelRoot;
+            lastMeshLen = state.allMeshes.length;
+
+            if (rootChanged) {
+              banner.classList.add('hidden');
+              if (!/\.obj\b/i.test(state.currentFileName || '')) lastParsedMtlDefs = null;
+            }
+
+            setTimeout(async () => {
+              const vc = enableVertexColorsIfPresent();
+              if (pendingMtlBundle && performance.now() < pendingMtlBundle.expiresAt) {
+                const b = pendingMtlBundle;
+                pendingMtlBundle = null;
+                await applyMtlFilesToCurrentScene(b.mtlFile, b.texFiles, true);
+              } else if (vc > 0 && rootChanged) {
+                showToast(`🎨 ตรวจพบและเปิดแสดง Vertex Colors ของ .OBJ แล้ว (${vc} ชิ้น)`, 'success');
+              } else if (rootChanged && isCurrentObjColorless()) {
+                banner.classList.remove('hidden');
+                showToast('ไฟล์ .OBJ ไม่มีสีในตัว — กดปุ่ม "เลือกไฟล์ .MTL / รูปภาพ" ด้านบน หรือลากไฟล์ .mtl มาวางทับได้เลย', 'info');
+              }
+            }, 120);
+          }
+        })();
+      }
+
+      if (document.readyState === 'complete') {
+        setTimeout(initObjMtlColorFix, 1580);
+      } else {
+        window.addEventListener('load', () => setTimeout(initObjMtlColorFix, 1620));
+      }
+    })();
+  </script>
 </body>
 </html>
