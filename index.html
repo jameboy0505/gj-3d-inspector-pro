@@ -23944,5 +23944,107 @@ ${matsXml.join('\n')}
       }
     })();
   </script>
+  <!-- ===================================================================== -->
+  <!-- G&J 3D STUDIO v19: SAFE GLB EXPORT GUARD (FIX undefined 'width' BUG)  -->
+  <!-- Strips missing/unloaded textures (404 from .MTL) before GLTFExporter  -->
+  <!-- ===================================================================== -->
+  <script id="gj-v19-export-tex-guard">
+    (function () {
+      'use strict';
+
+      function isExportableTexture(tex) {
+        if (!tex || !tex.isTexture) return false;
+        const img = tex.image;
+        if (!img) return false;
+        if (typeof HTMLImageElement !== 'undefined' && img instanceof HTMLImageElement) {
+          return Boolean(img.complete && (img.naturalWidth || img.width) > 0 && (img.naturalHeight || img.height) > 0);
+        }
+        const w = img.naturalWidth || img.width || 0;
+        const h = img.naturalHeight || img.height || 0;
+        return w > 0 && h > 0;
+      }
+
+      function installExportTexGuard() {
+        if (window.__GJ_V19_EXPORT_GUARD_INIT__) return;
+        if (!window.THREE || !THREE.GLTFExporter || !window.__GJ_DRACO_PATCHED__) {
+          setTimeout(installExportTexGuard, 150);
+          return;
+        }
+        window.__GJ_V19_EXPORT_GUARD_INIT__ = true;
+
+        const prevParse = THREE.GLTFExporter.prototype.parse;
+
+        THREE.GLTFExporter.prototype.parse = function (input, onCompleted, arg3, arg4) {
+          const detached = [];
+          const visitedMats = new Set();
+
+          const sanitizeMat = (mat) => {
+            if (!mat || visitedMats.has(mat)) return;
+            visitedMats.add(mat);
+            for (const key of Object.keys(mat)) {
+              const val = mat[key];
+              if (val && val.isTexture && !isExportableTexture(val)) {
+                detached.push({ mat, key, val });
+                mat[key] = null;
+              }
+            }
+          };
+
+          const walkRoot = (obj) => {
+            if (!obj || typeof obj.traverse !== 'function') return;
+            obj.traverse((child) => {
+              if (!child.isMesh || !child.material) return;
+              if (Array.isArray(child.material)) child.material.forEach(sanitizeMat);
+              else sanitizeMat(child.material);
+            });
+          };
+
+          if (Array.isArray(input)) input.forEach(walkRoot);
+          else walkRoot(input);
+
+          let restored = false;
+          const restoreDetached = () => {
+            if (restored) return;
+            restored = true;
+            for (let i = 0; i < detached.length; i++) {
+              const d = detached[i];
+              d.mat[d.key] = d.val;
+            }
+          };
+
+          if (detached.length > 0) {
+            console.warn(`[G&J Export Guard] ข้าม Texture ที่โหลดไม่สำเร็จ/ไม่มีไฟล์รูปจำนวน ${detached.length} รายการ เพื่อให้ Export .GLB ผ่านได้`);
+          }
+
+          const hasOnError = (typeof arg3 === 'function');
+          const safeOnCompleted = function () {
+            restoreDetached();
+            return onCompleted && onCompleted.apply(this, arguments);
+          };
+          const safeOnError = hasOnError
+            ? function () {
+                restoreDetached();
+                return arg3.apply(this, arguments);
+              }
+            : arg3;
+
+          try {
+            return hasOnError
+              ? prevParse.call(this, input, safeOnCompleted, safeOnError, arg4)
+              : prevParse.call(this, input, safeOnCompleted, arg3, arg4);
+          } catch (err) {
+            restoreDetached();
+            throw err;
+          }
+        };
+      }
+
+      if (document.readyState === 'complete') {
+        setTimeout(installExportTexGuard, 400);
+      } else {
+        window.addEventListener('load', () => setTimeout(installExportTexGuard, 450));
+      }
+    })();
+  </script>
 </body>
 </html>
