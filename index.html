@@ -24046,5 +24046,323 @@ ${matsXml.join('\n')}
       }
     })();
   </script>
+  <!-- ===================================================================== -->
+  <!-- G&J 3D STUDIO v20: OBJ CONCAVE N-GON & 3D-TEXT EAR-CLIPPING FIX       -->
+  <!-- Fixes broken/webbed 3D Text (AHU, letters) & concave arrows from CAD  -->
+  <!-- Replaces Three.js OBJLoader naive fan triangulation with Ear-Clipping -->
+  <!-- ===================================================================== -->
+  <script id="gj-v20-obj-ngon-fix">
+    (function () {
+      'use strict';
+
+      // 2D Ear-Clipping Triangulator: รองรับรูปเว้า (A, H, U, ลูกศร) + รูเจาะแบบ Keyhole จาก SketchUp/Rhino
+      function earClip2D(pts) {
+        const n = pts.length;
+        if (n < 3) return [];
+        if (n === 3) return [[0, 1, 2]];
+
+        const ring = [];
+        for (let i = 0; i < n; i++) {
+          if (ring.length > 0) {
+            const p = pts[ring[ring.length - 1]];
+            const c = pts[i];
+            const dx = c[0] - p[0], dy = c[1] - p[1];
+            if (dx * dx + dy * dy < 1e-14) continue;
+          }
+          ring.push(i);
+        }
+        while (ring.length > 3) {
+          const p = pts[ring[ring.length - 1]];
+          const c = pts[ring[0]];
+          const dx = c[0] - p[0], dy = c[1] - p[1];
+          if (dx * dx + dy * dy < 1e-14) ring.pop();
+          else break;
+        }
+        if (ring.length < 3) return [];
+
+        let area2 = 0;
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (let i = 0; i < ring.length; i++) {
+          const p1 = pts[ring[i]];
+          const p2 = pts[ring[(i + 1) % ring.length]];
+          area2 += p1[0] * p2[1] - p2[0] * p1[1];
+          if (p1[0] < minX) minX = p1[0];
+          if (p1[0] > maxX) maxX = p1[0];
+          if (p1[1] < minY) minY = p1[1];
+          if (p1[1] > maxY) maxY = p1[1];
+        }
+        const orient = area2 >= 0 ? 1 : -1;
+        const span = Math.max(maxX - minX, maxY - minY, 1e-6);
+        const eps = span * span * 1e-10;
+        const samePtEps = span * span * 1e-12;
+
+        const cross2 = (a, b, c) => {
+          const pa = pts[a], pb = pts[b], pc = pts[c];
+          return (pb[0] - pa[0]) * (pc[1] - pa[1]) - (pb[1] - pa[1]) * (pc[0] - pa[0]);
+        };
+
+        const ptInTri = (p, a, b, c) => {
+          const pp = pts[p], pa = pts[a], pb = pts[b], pc = pts[c];
+          const dax = pp[0] - pa[0], day = pp[1] - pa[1];
+          if (dax * dax + day * day <= samePtEps) return false;
+          const dbx = pp[0] - pb[0], dby = pp[1] - pb[1];
+          if (dbx * dbx + dby * dby <= samePtEps) return false;
+          const dcx = pp[0] - pc[0], dcy = pp[1] - pc[1];
+          if (dcx * dcx + dcy * dcy <= samePtEps) return false;
+
+          const c1 = ((pb[0] - pa[0]) * (pp[1] - pa[1]) - (pb[1] - pa[1]) * (pp[0] - pa[0])) * orient;
+          const c2 = ((pc[0] - pb[0]) * (pp[1] - pb[1]) - (pc[1] - pb[1]) * (pp[0] - pb[0])) * orient;
+          const c3 = ((pa[0] - pc[0]) * (pp[1] - pc[1]) - (pa[1] - pc[1]) * (pp[0] - pc[0])) * orient;
+          return c1 >= -eps && c2 >= -eps && c3 >= -eps;
+        };
+
+        const tris = [];
+        const guard = ring.length * ring.length + 12;
+        let steps = 0;
+
+        while (ring.length > 3 && steps < guard) {
+          steps++;
+          const m = ring.length;
+          let earFound = false;
+
+          for (let i = 0; i < m; i++) {
+            const prevI = (i - 1 + m) % m;
+            const nextI = (i + 1) % m;
+            const a = ring[prevI], b = ring[i], c = ring[nextI];
+            if (cross2(a, b, c) * orient <= eps) continue;
+
+            let blocked = false;
+            for (let j = 0; j < m; j++) {
+              if (j === prevI || j === i || j === nextI) continue;
+              if (ptInTri(ring[j], a, b, c)) {
+                blocked = true;
+                break;
+              }
+            }
+            if (!blocked) {
+              tris.push([a, b, c]);
+              ring.splice(i, 1);
+              earFound = true;
+              break;
+            }
+          }
+
+          if (!earFound) {
+            let removedCol = false;
+            for (let i = 0; i < m; i++) {
+              const a = ring[(i - 1 + m) % m], b = ring[i], c = ring[(i + 1) % m];
+              if (Math.abs(cross2(a, b, c)) <= eps) {
+                ring.splice(i, 1);
+                removedCol = true;
+                break;
+              }
+            }
+            if (!removedCol) {
+              let bestI = 0, bestCr = -Infinity;
+              for (let i = 0; i < m; i++) {
+                const cr = cross2(ring[(i - 1 + m) % m], ring[i], ring[(i + 1) % m]) * orient;
+                if (cr > bestCr) { bestCr = cr; bestI = i; }
+              }
+              const a = ring[(bestI - 1 + m) % m], b = ring[bestI], c = ring[(bestI + 1) % m];
+              tris.push([a, b, c]);
+              ring.splice(bestI, 1);
+            }
+          }
+        }
+
+        if (ring.length === 3) {
+          tris.push([ring[0], ring[1], ring[2]]);
+        }
+        return tris;
+      }
+
+      // แปลงหน้า N-gon (4 จุดขึ้นไป) ในไฟล์ .OBJ ด้วย Newell Normal + 2D Ear-Clipping
+      function triangulateObjNgons(objText) {
+        if (typeof objText !== 'string' || objText.length === 0) return objText;
+
+        const rawLines = objText.split(/\r?\n/);
+        const vx = [];
+        const vy = [];
+        const vz = [];
+        const outLines = [];
+        let fixedNgons = 0;
+
+        for (let li = 0; li < rawLines.length; li++) {
+          let line = rawLines[li];
+          while (line.length > 0 && line.charCodeAt(line.length - 1) === 92 && li + 1 < rawLines.length) {
+            line = line.slice(0, -1) + ' ' + rawLines[++li];
+          }
+
+          const trimmed = line.trimStart();
+          if (trimmed.length < 3) {
+            outLines.push(line);
+            continue;
+          }
+
+          const c0 = trimmed.charCodeAt(0);
+          const c1 = trimmed.charCodeAt(1);
+
+          if (c0 === 118 && (c1 === 32 || c1 === 9)) { // 'v ' or 'v\t'
+            const p = trimmed.trim().split(/\s+/);
+            vx.push(parseFloat(p[1]) || 0);
+            vy.push(parseFloat(p[2]) || 0);
+            vz.push(parseFloat(p[3]) || 0);
+            outLines.push(line);
+            continue;
+          }
+
+          if (c0 === 102 && (c1 === 32 || c1 === 9)) { // 'f ' or 'f\t'
+            const clean = trimmed.indexOf('#') !== -1 ? trimmed.slice(0, trimmed.indexOf('#')) : trimmed;
+            const parts = clean.trim().split(/\s+/);
+            const n = parts.length - 1;
+
+            if (n <= 3) {
+              outLines.push(line);
+              continue;
+            }
+
+            const vCount = vx.length;
+            const coords = new Array(n);
+            let valid = true;
+
+            for (let i = 0; i < n; i++) {
+              const tok = parts[i + 1];
+              const sl = tok.indexOf('/');
+              const rawIdx = parseInt(sl === -1 ? tok : tok.slice(0, sl), 10);
+              const vi = rawIdx < 0 ? (vCount + rawIdx) : (rawIdx - 1);
+              if (!Number.isFinite(vi) || vi < 0 || vi >= vCount) {
+                valid = false;
+                break;
+              }
+              coords[i] = [vx[vi], vy[vi], vz[vi]];
+            }
+
+            if (!valid) {
+              outLines.push(line);
+              continue;
+            }
+
+            // คำนวณ Normal ด้วย Newell's Method
+            let nx = 0, ny = 0, nz = 0;
+            for (let i = 0; i < n; i++) {
+              const a = coords[i];
+              const b = coords[(i + 1) % n];
+              nx += (a[1] - b[1]) * (a[2] + b[2]);
+              ny += (a[2] - b[2]) * (a[0] + b[0]);
+              nz += (a[0] - b[0]) * (a[1] + b[1]);
+            }
+            const nLen = Math.hypot(nx, ny, nz);
+            if (nLen < 1e-12) {
+              outLines.push(line);
+              continue;
+            }
+            nx /= nLen; ny /= nLen; nz /= nLen;
+
+            let hx = 1, hy = 0, hz = 0;
+            if (Math.abs(nx) > 0.9) { hx = 0; hy = 1; hz = 0; }
+            let ux = hy * nz - hz * ny;
+            let uy = hz * nx - hx * nz;
+            let uz = hx * ny - hy * nx;
+            const uLen = Math.hypot(ux, uy, uz) || 1;
+            ux /= uLen; uy /= uLen; uz /= uLen;
+
+            const v2x = ny * uz - nz * uy;
+            const v2y = nz * ux - nx * uz;
+            const v2z = nx * uy - ny * ux;
+
+            const origin = coords[0];
+            const pts2d = new Array(n);
+            for (let i = 0; i < n; i++) {
+              const dx = coords[i][0] - origin[0];
+              const dy = coords[i][1] - origin[1];
+              const dz = coords[i][2] - origin[2];
+              pts2d[i] = [
+                dx * ux + dy * uy + dz * uz,
+                dx * v2x + dy * v2y + dz * v2z
+              ];
+            }
+
+            // ทางลัดเร็วสำหรับสี่เหลี่ยมนูน (Convex Quad)
+            if (n === 4) {
+              const cA = (pts2d[1][0] - pts2d[0][0]) * (pts2d[2][1] - pts2d[1][1]) - (pts2d[1][1] - pts2d[0][1]) * (pts2d[2][0] - pts2d[1][0]);
+              const cB = (pts2d[2][0] - pts2d[1][0]) * (pts2d[3][1] - pts2d[2][1]) - (pts2d[2][1] - pts2d[1][1]) * (pts2d[3][0] - pts2d[2][0]);
+              const cC = (pts2d[3][0] - pts2d[2][0]) * (pts2d[0][1] - pts2d[3][1]) - (pts2d[3][1] - pts2d[2][1]) * (pts2d[0][0] - pts2d[3][0]);
+              const cD = (pts2d[0][0] - pts2d[3][0]) * (pts2d[1][1] - pts2d[0][1]) - (pts2d[0][1] - pts2d[3][1]) * (pts2d[1][0] - pts2d[0][0]);
+              if ((cA >= 0 && cB >= 0 && cC >= 0 && cD >= 0) || (cA <= 0 && cB <= 0 && cC <= 0 && cD <= 0)) {
+                outLines.push(`f ${parts[1]} ${parts[2]} ${parts[3]}`);
+                outLines.push(`f ${parts[1]} ${parts[3]} ${parts[4]}`);
+                fixedNgons++;
+                continue;
+              }
+            }
+
+            const tris = earClip2D(pts2d);
+            if (tris.length > 0) {
+              for (let t = 0; t < tris.length; t++) {
+                const tri = tris[t];
+                outLines.push(`f ${parts[tri[0] + 1]} ${parts[tri[1] + 1]} ${parts[tri[2] + 1]}`);
+              }
+              fixedNgons++;
+            } else {
+              outLines.push(line);
+            }
+            continue;
+          }
+
+          outLines.push(line);
+        }
+
+        if (fixedNgons === 0) return objText;
+        console.info(`[G&J OBJ N-gon Fix] แปลงหน้าหลายเหลี่ยม/ตัวอักษร 3D เป็นสามเหลี่ยมด้วย Ear-Clipping แล้ว ${fixedNgons.toLocaleString()} หน้า`);
+        return outLines.join('\n');
+      }
+
+      function patchOBJLoaderClass(OBJLoaderCtor) {
+        if (!OBJLoaderCtor || !OBJLoaderCtor.prototype || OBJLoaderCtor.prototype.__gjNgonPatched) return;
+        OBJLoaderCtor.prototype.__gjNgonPatched = true;
+        const origParse = OBJLoaderCtor.prototype.parse;
+        OBJLoaderCtor.prototype.parse = function (text) {
+          let processed = text;
+          try {
+            processed = triangulateObjNgons(text);
+          } catch (err) {
+            console.warn('[G&J OBJ N-gon Fix] fallback to original OBJ text:', err);
+          }
+          return origParse.call(this, processed);
+        };
+      }
+
+      function installOBJLoaderHook() {
+        if (!window.THREE) {
+          setTimeout(installOBJLoaderHook, 120);
+          return;
+        }
+        if (THREE.OBJLoader) {
+          patchOBJLoaderClass(THREE.OBJLoader);
+          return;
+        }
+        try {
+          if (Object.isExtensible(THREE)) {
+            let storedLoader = undefined;
+            Object.defineProperty(THREE, 'OBJLoader', {
+              configurable: true,
+              enumerable: true,
+              get() { return storedLoader; },
+              set(val) {
+                storedLoader = val;
+                patchOBJLoaderClass(val);
+              }
+            });
+          }
+        } catch (_) {}
+
+        document.addEventListener('load', () => {
+          if (window.THREE && THREE.OBJLoader) patchOBJLoaderClass(THREE.OBJLoader);
+        }, true);
+      }
+
+      installOBJLoaderHook();
+    })();
+  </script>
 </body>
 </html>
