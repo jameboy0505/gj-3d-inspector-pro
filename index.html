@@ -24779,5 +24779,41 @@ ${matsXml.join('\n')}
       }
     })();
   </script>
+  <script id="gj-v21-shot-toolbar-btn">
+    (function () {
+      function addShotToolbarBtn() {
+        const exportBtn = document.getElementById('st-hdr-export-merge');
+        if (!exportBtn || !exportBtn.parentNode) {
+          setTimeout(addShotToolbarBtn, 200);
+          return;
+        }
+        if (document.getElementById('mn-hdr-shot-4k')) return;
+
+        const btn = document.createElement('button');
+        btn.id = 'mn-hdr-shot-4k';
+        btn.type = 'button';
+        btn.title = 'ถ่ายภาพ 4K / ลบพื้นหลัง (.PNG)';
+        btn.className = 'flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 hover:text-white font-medium text-xs transition';
+        btn.innerHTML = `
+          <svg class="w-3.5 h-3.5 text-[#38bdf8] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+            <circle cx="12" cy="13" r="4"/>
+          </svg>
+          <span class="hidden lg:inline">แคปรูป</span>
+        `;
+        btn.addEventListener('click', () => {
+          document.getElementById('st-hdr-shot')?.click();
+        });
+
+        exportBtn.parentNode.insertBefore(btn, exportBtn);
+      }
+
+      if (document.readyState === 'complete') {
+        setTimeout(addShotToolbarBtn, 1750);
+      } else {
+        window.addEventListener('load', () => setTimeout(addShotToolbarBtn, 1800));
+      }
+    })();
+  </script>
 </body>
 </html>
