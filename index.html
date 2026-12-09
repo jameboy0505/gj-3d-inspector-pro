@@ -23786,5 +23786,163 @@ ${matsXml.join('\n')}
       }
     })();
   </script>
+  <!-- ===================================================================== -->
+  <!-- G&J 3D STUDIO v18: CUSTOM EXPORT FILENAME (+ AUTO-GENERATE IF BLANK)  -->
+  <!-- Adds filename input inside #st-export-modal (supports Thai + EN)      -->
+  <!-- ===================================================================== -->
+  <script id="gj-v18-export-filename">
+    (function () {
+      'use strict';
+
+      let pendingGlbDownloadName = null;
+      let pendingGlbExpiresAt = 0;
+
+      // ดักแก้ชื่อไฟล์ดาวน์โหลด .GLB ก่อนเบราว์เซอร์สั่งเซฟ (ครอบคลุมทั้ง Smart Draco Pruner และ Studio Export)
+      if (!HTMLAnchorElement.prototype.__gjV18ClickPatched) {
+        HTMLAnchorElement.prototype.__gjV18ClickPatched = true;
+        const origAnchorClick = HTMLAnchorElement.prototype.click;
+        HTMLAnchorElement.prototype.click = function () {
+          try {
+            if (
+              pendingGlbDownloadName &&
+              performance.now() < pendingGlbExpiresAt &&
+              typeof this.download === 'string' &&
+              /\.glb$/i.test(this.download) &&
+              typeof this.href === 'string' &&
+              this.href.startsWith('blob:')
+            ) {
+              this.download = pendingGlbDownloadName;
+              pendingGlbDownloadName = null;
+            }
+          } catch (_) {}
+          return origAnchorClick.apply(this, arguments);
+        };
+      }
+
+      function sanitizeFileName(raw) {
+        return (raw || '')
+          .trim()
+          .replace(/\.(glb|gltf)$/i, '')
+          .replace(/[<>:"\/\\|?*\x00-\x1f]/g, '_')
+          .replace(/\s+/g, '_')
+          .replace(/_+/g, '_')
+          .replace(/^[_.-]+|[_.-]+$/g, '');
+      }
+
+      function buildAutoFileName(currentFileName, scope) {
+        const cleanBase = sanitizeFileName(
+          (currentFileName || 'GJ_Model')
+            .replace(/^Demo:\s*/i, '')
+            .replace(/\s*\([^)]*\)\s*/g, '')
+            .replace(/\.[^.]+$/, '')
+        ) || 'GJ_Model';
+
+        const now = new Date();
+        const pad = (n) => String(n).padStart(2, '0');
+        const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}`;
+        const scopeTag = (scope && scope !== 'all') ? `_${scope}` : '';
+        return `${cleanBase}${scopeTag}_${stamp}`;
+      }
+
+      function initExportFilenameFeature() {
+        if (window.__GJ_V18_EXP_NAME_INIT__) return;
+        const core = window.__GJ_CORE__;
+        const expModal = document.getElementById('st-export-modal');
+        const scopeSel = document.getElementById('st-exp-scope');
+        const expGoBtn = document.getElementById('st-exp-go');
+        if (!core || !expModal || !scopeSel || !expGoBtn) {
+          setTimeout(initExportFilenameFeature, 200);
+          return;
+        }
+        window.__GJ_V18_EXP_NAME_INIT__ = true;
+
+        const { state } = core;
+        const scopeLabel = scopeSel.closest('label');
+        const formContainer = scopeLabel ? scopeLabel.parentElement : null;
+
+        if (formContainer && !document.getElementById('st-exp-filename-wrap')) {
+          const wrap = document.createElement('div');
+          wrap.id = 'st-exp-filename-wrap';
+          wrap.className = 'space-y-1';
+          wrap.innerHTML = `
+            <div class="flex items-center justify-between text-gray-300">
+              <label for="st-exp-filename">ชื่อไฟล์ส่งออก <span class="text-[10px] text-slate-400">(เว้นว่าง = ตั้งชื่ออัตโนมัติ)</span>:</label>
+              <button type="button" id="st-exp-filename-auto" title="สร้างชื่อไฟล์อัตโนมัติลงในช่อง"
+                class="text-[10px] text-[#38bdf8] hover:text-[#7dd3fc] transition">✨ เจนชื่อให้</button>
+            </div>
+            <div class="flex items-center rounded bg-[#141517] border border-[#2c2e33] focus-within:border-[#38bdf8] overflow-hidden">
+              <input id="st-exp-filename" type="text" autocomplete="off" spellcheck="false"
+                placeholder="เว้นว่างเพื่อตั้งอัตโนมัติ..."
+                class="flex-1 min-w-0 px-2 py-1.5 bg-transparent text-xs text-white placeholder-slate-500 outline-none" />
+              <span class="px-2 py-1.5 bg-white/5 border-l border-[#2c2e33] text-[10.5px] font-mono text-[#96c93d] shrink-0">.glb</span>
+            </div>
+          `;
+          formContainer.insertBefore(wrap, scopeLabel);
+        }
+
+        const nameInput = document.getElementById('st-exp-filename');
+        const autoBtn = document.getElementById('st-exp-filename-auto');
+
+        function refreshPlaceholder() {
+          if (!nameInput) return;
+          const autoBase = buildAutoFileName(state.currentFileName, scopeSel.value);
+          nameInput.placeholder = `อัตโนมัติ: ${autoBase}.glb`;
+        }
+
+        if (autoBtn && nameInput) {
+          autoBtn.addEventListener('click', () => {
+            nameInput.value = buildAutoFileName(state.currentFileName, scopeSel.value);
+            nameInput.focus();
+            nameInput.select();
+          });
+        }
+
+        scopeSel.addEventListener('change', refreshPlaceholder);
+
+        if (nameInput) {
+          nameInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              expGoBtn.click();
+            } else if (e.key === 'Escape') {
+              e.preventDefault();
+              expModal.classList.add('hidden');
+            }
+          });
+        }
+
+        // อัปเดต Placeholder ทุกครั้งที่เปิดหน้าต่าง Export .GLB
+        new MutationObserver(() => {
+          if (!expModal.classList.contains('hidden')) {
+            refreshPlaceholder();
+          }
+        }).observe(expModal, { attributes: true, attributeFilter: ['class'] });
+
+        // ส่งต่อชื่อไฟล์เมื่อกดเปลี่ยนไป Export สกุลอื่น (OBJ/DAE/STL/PLY)
+        document.getElementById('mf-switch-fmt-btn')?.addEventListener('click', () => {
+          const typed = sanitizeFileName(nameInput ? nameInput.value : '');
+          if (!typed) return;
+          setTimeout(() => {
+            const mfIn = document.getElementById('mf-exp-name');
+            if (mfIn) mfIn.value = typed;
+          }, 30);
+        }, false);
+
+        // เตรียมชื่อไฟล์สุดท้ายก่อนกด "เริ่ม Export .GLB" (Capture Phase)
+        expGoBtn.addEventListener('click', () => {
+          const typed = sanitizeFileName(nameInput ? nameInput.value : '');
+          const finalBase = typed || buildAutoFileName(state.currentFileName, scopeSel.value);
+          pendingGlbDownloadName = `${finalBase}.glb`;
+          pendingGlbExpiresAt = performance.now() + 180000;
+        }, true);
+      }
+
+      if (document.readyState === 'complete') {
+        setTimeout(initExportFilenameFeature, 1640);
+      } else {
+        window.addEventListener('load', () => setTimeout(initExportFilenameFeature, 1680));
+      }
+    })();
+  </script>
 </body>
 </html>
